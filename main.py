@@ -188,8 +188,13 @@ def match(mid: str):
     return mid
 
 sim = None
+last_seen = time.time()
+def watched():   # someone has a live socket, or called the match API in the last minute
+    return bool(clients["demo"]) or time.time() - last_seen < 60
 async def run():
     while True:
+        if not watched():   # pause when idle, so a free database can sleep
+            await asyncio.sleep(0.5); continue
         try: sim.bowl()
         except Exception as e: print("simulator error", e)
         await asyncio.sleep(float(os.getenv("INTERVAL", "3")))
@@ -206,6 +211,12 @@ async def lifespan(app):
     yield
     if loop: loop.cancel()
 app = FastAPI(lifespan=lifespan)
+
+@app.middleware("http")
+async def mark_viewer(request, call_next):
+    global last_seen
+    if request.url.path.startswith("/api/matches"): last_seen = time.time()   # health pings do not count
+    return await call_next(request)
 
 class Login(BaseModel):
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+$", max_length=120)
