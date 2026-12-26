@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Krikbuzz Live</title>
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Krikbuzz Live</title><link rel="manifest" href="/manifest.json">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#f3f8f4,#0d1f17);--ink:light-dark(#10261c,#e6f2ea);--pitch:#14633f;--ball:#b3202e}
 body{margin:0 auto;max-width:40rem;padding:1rem;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
@@ -30,7 +30,7 @@ async function api(url,body){
   }catch(e){$('note').textContent=e.message;return null}
 }
 function item(list,text,cls){const li=document.createElement('li');li.textContent=text;if(cls)li.className=cls;list.append(li);return li}
-function show(s){$('team').textContent=s.team;$('runs').textContent=s.runs+'/'+s.wickets;
+function show(s){try{localStorage.setItem('score',JSON.stringify(s))}catch{}$('team').textContent=s.team;$('runs').textContent=s.runs+'/'+s.wickets;
   $('meta').textContent=`Overs ${s.overs}, run rate ${s.run_rate}`+(s.target?`, target ${s.target}`:'')}
 function line(b,text){return `${b.over}.${b.ball}  ${b.wicket?'WICKET ':''}${text}`}
 function connect(){
@@ -59,6 +59,8 @@ $('predict').onclick=async()=>{if(await api(base+'/predictions',{...open,bucket:
 $('say').onsubmit=async e=>{e.preventDefault();if(await api(base+'/chat',{text:$('msg').value}))$('msg').value=''};
 $('ask').onsubmit=async e=>{e.preventDefault();$('answer').textContent='Checking the data…';
   const d=await api(base+'/ask',{question:$('question').value});$('answer').textContent=d?d.answer:''};
+if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js');
+try{const s=JSON.parse(localStorage.getItem('score'));if(s){show(s);$('net').textContent='Last saved score'}}catch{}
 (async()=>{const d=await api('/api/matches');if(d)last=Math.max(0,d.matches[0].last_seq-30);connect();
   (await api(base+'/chat'))?.messages.forEach(say);setInterval(refresh,5000);refresh()})();
 </script></html>
