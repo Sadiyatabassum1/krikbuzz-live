@@ -3,20 +3,42 @@ from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI, HTTPException, Header, Depends, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 SECRET = (os.getenv("SECRET") or secrets.token_hex(32)).encode()
-db = sqlite3.connect(os.getenv("DB", "krikbuzz.db"), check_same_thread=False, isolation_level=None)
-db.row_factory = sqlite3.Row
-db.executescript("""
+URL = os.getenv("DATABASE_URL")   # Postgres when set (survives restarts), else SQLite
+SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,pw TEXT,name TEXT,role TEXT);
-CREATE TABLE IF NOT EXISTS balls(match_id TEXT,seq INTEGER,game INT,innings INT,over INT,ball INT,striker TEXT,bowler TEXT,
+CREATE TABLE IF NOT EXISTS balls(match_id TEXT,seq INTEGER,game INT,innings INT,"over" INT,ball INT,striker TEXT,bowler TEXT,
  runs INT,extra TEXT,wicket INT,commentary TEXT,PRIMARY KEY(match_id,seq));
-CREATE TABLE IF NOT EXISTS predictions(user_id INT,match_id TEXT,game INT,innings INT,over INT,bucket TEXT,points INT,
- UNIQUE(user_id,match_id,game,innings,over));
-CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY,match_id TEXT,name TEXT,text TEXT,at REAL);
-""")
+CREATE TABLE IF NOT EXISTS predictions(user_id INT,match_id TEXT,game INT,innings INT,"over" INT,bucket TEXT,points INT,
+ UNIQUE(user_id,match_id,game,innings,"over"));
+CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY,match_id TEXT,name TEXT,text TEXT,at DOUBLE PRECISION);
+"""
+DUPLICATE = (sqlite3.IntegrityError,)
+if URL:
+    import psycopg
+    from psycopg.rows import dict_row
+    DUPLICATE += (psycopg.IntegrityError,)
+    class Postgres:
+        conn = None
+        def execute(self, sql, args=()):
+            for attempt in (1, 2):
+                try:
+                    if self.conn is None or self.conn.closed:
+                        self.conn = psycopg.connect(URL, autocommit=True, row_factory=dict_row, client_encoding="utf8")
+                    return self.conn.execute(sql.replace("?", "%s"), args)
+                except psycopg.OperationalError:   # idle connection dropped: reconnect once
+                    self.conn = None
+                    if attempt == 2: raise
+    db = Postgres()
+    SCHEMA = SCHEMA.replace("id INTEGER PRIMARY KEY", "id SERIAL PRIMARY KEY")
+else:
+    db = sqlite3.connect(os.getenv("DB", "krikbuzz.db"), check_same_thread=False, isolation_level=None)
+    db.row_factory = sqlite3.Row
+for statement in SCHEMA.split(";"):
+    if statement.strip(): db.execute(statement)
 def q(sql, *a): return [dict(r) for r in db.execute(sql, a)]
 
 TEAMS = {1: "Hyderabad Hawks", 2: "Mumbai Mariners"}
@@ -26,17 +48,19 @@ BOWLERS = {1: ["Joseph", "Iyer", "Khan", "Das", "Nair"], 2: ["Reddy", "Ali", "Si
 
 # ---------- LLM (any OpenAI-compatible API) ----------
 async def llm(system, user):
-    key, model = os.getenv("LLM_KEY"), os.getenv("LLM_MODEL")
-    if not (key and model): return None
-    try:
-        async with httpx.AsyncClient(timeout=5) as c:
-            r = await c.post(os.getenv("LLM_URL", "https://api.groq.com/openai/v1/chat/completions"),
-                headers={"Authorization": f"Bearer {key}"}, json={"model": model, "temperature": 0.4,
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
-            r.raise_for_status()
-            return r.json()["choices"][0]["message"]["content"].strip()
-    except Exception:
-        return None
+    key, models = os.getenv("LLM_KEY"), os.getenv("LLM_MODEL", "")
+    if not (key and models): return None
+    async with httpx.AsyncClient(timeout=5) as c:
+        for model in models.split(","):   # next model is the backup when one is rate limited
+            try:
+                r = await c.post(os.getenv("LLM_URL", "https://api.groq.com/openai/v1/chat/completions"),
+                    headers={"Authorization": f"Bearer {key}"}, json={"model": model.strip(), "temperature": 0.4,
+                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+                r.raise_for_status()
+                return r.json()["choices"][0]["message"]["content"].strip()
+            except Exception:
+                continue
+    return None
 
 # ---------- realtime hub ----------
 clients = defaultdict(set)   # match_id -> queues
@@ -54,7 +78,7 @@ def spawn(coro):
 # ---------- scorecard ----------
 def score(game, innings):
     s = q("""SELECT COALESCE(SUM(runs),0) runs, COALESCE(SUM(wicket),0) wickets,
-      COALESCE(SUM(extra=''),0) legal FROM balls WHERE match_id='demo' AND game=? AND innings=?""", game, innings)[0]
+      COALESCE(SUM(CASE WHEN extra='' THEN 1 ELSE 0 END),0) legal FROM balls WHERE match_id='demo' AND game=? AND innings=?""", game, innings)[0]
     s["overs"] = f"{s['legal']//6}.{s['legal']%6}"
     s["run_rate"] = round(s["runs"] * 6 / s["legal"], 2) if s["legal"] else 0
     s.update(innings=innings, game=game, team=TEAMS[innings])
@@ -105,11 +129,11 @@ class Sim:
         return ball
 
 def settle(game, inn, over):
-    total = q("SELECT SUM(runs) r FROM balls WHERE match_id='demo' AND game=? AND innings=? AND over=?", game, inn, over)[0]["r"]
+    total = q("SELECT SUM(runs) r FROM balls WHERE match_id='demo' AND game=? AND innings=? AND \"over\"=?", game, inn, over)[0]["r"]
     actual = 0 if total <= 5 else 1 if total <= 10 else 2
     for i, name in enumerate(["0-5", "6-10", "11+"]):
         pts = 10 if i == actual else 3 if abs(i - actual) == 1 else 0
-        db.execute("UPDATE predictions SET points=? WHERE game=? AND innings=? AND over=? AND bucket=?", (pts, game, inn, over, name))
+        db.execute("UPDATE predictions SET points=? WHERE game=? AND innings=? AND \"over\"=? AND bucket=?", (pts, game, inn, over, name))
 
 pending = []   # balls waiting for AI commentary
 async def comment(ball):
@@ -176,8 +200,8 @@ async def lifespan(app):
     sim = Sim()
     email, pw = os.getenv("ADMIN_EMAIL"), os.getenv("ADMIN_PASSWORD")
     if email and pw:
-        db.execute("INSERT OR IGNORE INTO users(email,pw,name,role) VALUES(?,?,?,'admin')", (email.lower(), hash_pw(pw), "Admin"))
-    db.execute("INSERT OR IGNORE INTO users(email,pw,name,role) VALUES('fan@krikbuzz.test',?,'Test Fan','fan')", (hash_pw("fanpass123"),))
+        db.execute("INSERT INTO users(email,pw,name,role) VALUES(?,?,?,'admin') ON CONFLICT DO NOTHING", (email.lower(), hash_pw(pw), "Admin"))
+    db.execute("INSERT INTO users(email,pw,name,role) VALUES('fan@krikbuzz.test',?,'Test Fan','fan') ON CONFLICT DO NOTHING", (hash_pw("fanpass123"),))
     loop = asyncio.create_task(run()) if os.getenv("SIM", "1") == "1" else None
     yield
     if loop: loop.cancel()
@@ -199,12 +223,21 @@ class Ask(BaseModel):
 
 @app.get("/")
 async def home(): return FileResponse(os.path.join(os.path.dirname(__file__), "static/index.html"))
+@app.get("/sw.js")
+async def worker(): return FileResponse(os.path.join(os.path.dirname(__file__), "static/sw.js"), media_type="text/javascript")
+@app.get("/manifest.json")
+async def manifest():
+    return {"name": "Krikbuzz Live", "short_name": "Krikbuzz", "start_url": "/", "display": "standalone",
+            "background_color": "#0d1f17", "theme_color": "#14633f", "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}]}
+@app.get("/icon.svg")
+async def icon():
+    return Response('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#14633f"/><circle cx="5" cy="5" r="3" fill="#b3202e"/></svg>', media_type="image/svg+xml")
 @app.get("/api/health")
 async def health(): return {"status": "ok"}
 @app.post("/api/auth/signup")
 async def signup(b: Signup):
     try: db.execute("INSERT INTO users(email,pw,name,role) VALUES(?,?,?,'fan')", (b.email.lower(), hash_pw(b.password), b.name))
-    except sqlite3.IntegrityError: raise HTTPException(409, "Email already registered")
+    except DUPLICATE: raise HTTPException(409, "Email already registered")
     return session(q("SELECT * FROM users WHERE email=?", b.email.lower())[0])
 @app.post("/api/auth/login")
 async def login(b: Login):
@@ -255,7 +288,7 @@ async def predict(b: Prediction, mid=Depends(match), u=Depends(user)):
     if (b.innings, b.over) != sim.open_over() or b.over > 20:
         raise HTTPException(409, "That over is locked or not open yet")
     try: db.execute("INSERT INTO predictions VALUES(?,?,?,?,?,?,NULL)", (u["id"], mid, sim.game, b.innings, b.over, b.bucket))
-    except sqlite3.IntegrityError: raise HTTPException(409, "You already predicted this over")
+    except DUPLICATE: raise HTTPException(409, "You already predicted this over")
     return {"ok": True}
 @app.get("/api/matches/{mid}/leaderboard")
 async def leaderboard(mid=Depends(match)):
