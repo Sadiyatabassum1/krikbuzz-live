@@ -36,22 +36,29 @@ Free LLM tiers limit requests per minute, so commentary is batched (COMMENT_EVER
 - Fan: fan@krikbuzz.test / fanpass123 (created on startup)
 - Admin: set by ADMIN_EMAIL and ADMIN_PASSWORD on the server
 
+## Live demo
+https://krikbuzz-live-ap4e.onrender.com
+
 ## Feature status
 | Feature | Status |
 |---|---|
 | M1 auth and roles, M2 live feed | Done, automated tests |
-| M3 realtime and replay | Done, 50-client local test |
-| M4 predictions | Done, tests for locking and scoring |
-| M5 chat | Done; rate limit and blocklist tested, LLM moderation untested |
-| M6 AI | Done with fallbacks; not yet tested with a real key |
+| M3 realtime and replay | Done, 50 clients on the live link (worst spread 996 ms), no replay gaps |
+| M4 predictions | Done, automated scoring test, checked on live site |
+| M5 chat | Done, checked on live site; LLM moderation not separately verified |
+| M6 AI | Done, commentary and questions checked with a Groq model |
 | M7 UI | Basic mobile page |
-| G2 innings summary | Done, untested |
+| G2 innings summary | Done, seen on live site |
 | G1 Redis, bonuses | Not done |
+
+## Known limits
+- Free Groq tier has a daily request limit; after it, template commentary and keyword answers are used.
+- Free hosting: data is lost on restart.
 
 ## AI usage log
 | Tool | Used for |
 |---|---|
-| Claude | Time estimates and planning; generated the application code, tests, load test and documentation |
-| LLM at runtime | Commentary, question intent, moderation, innings summary |
+| Claude | Planning, application code, tests, documentation, deployment guidance |
+| Groq LLM at runtime | Commentary, question intent, moderation, innings summary |
 
-My own changes and checks: (fill in before submitting)
+My own checks: ran the app locally, configured the keys, deployed it on Render, ran the load test and tried the features on the live site.
