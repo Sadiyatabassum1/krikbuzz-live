@@ -34,7 +34,7 @@ Free LLM tiers limit requests per minute, so commentary is batched (COMMENT_EVER
 
 ## Test logins
 - Fan: fan@krikbuzz.test / fanpass123 (created on startup)
-- Admin: set by ADMIN_EMAIL and ADMIN_PASSWORD on the server
+- Admin: admin@krikbuzz.test (password available on request)
 
 ## Live demo
 https://krikbuzz-live-ap4e.onrender.com
