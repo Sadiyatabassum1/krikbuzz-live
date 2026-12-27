@@ -33,6 +33,8 @@ flowchart LR
 - The LLM picks a question's intent; SQL supplies the numbers. Commentary wording is not verified.
 - Commentary is batched about every 12 s to fit LLM rate limits, so the AI line arrives after the ball. If moderation is rate limited, only the blocklist applies.
 - Commentary skips the LLM when nobody is connected.
+- - The live deployment uses Neon Postgres (DATABASE_URL); SQLite is for local runs.
+- The simulator pauses when nobody is watching, to stay within free database limits.
 
 ## At 100,000 fans
 Socket fan-out in one process breaks first. Next: Postgres, one simulator, several socket instances fed by Redis pub/sub, and cached replay.
