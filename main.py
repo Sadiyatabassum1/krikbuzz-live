@@ -136,21 +136,58 @@ def settle(mid, game, inn, over):
         db.execute("UPDATE predictions SET points=? WHERE match_id=? AND game=? AND innings=? AND \"over\"=? AND bucket=?", (pts, mid, game, inn, over, name))
 
 pending = []   # balls waiting for AI commentary
+
 async def comment(ball):
-    if not clients["demo"]: return   # nobody watching: keep the template line and save LLM quota
     pending.append(ball)
-    if len(pending) > 1: return      # a batch is already scheduled
-    await asyncio.sleep(float(os.getenv("COMMENT_EVERY", "12")))   # one request for several balls (free tier: few per minute)
-    batch = pending[:]; pending.clear()
-    facts = [{k: x[k] for k in ("seq","striker","bowler","runs","extra","wicket","over","ball")} for x in batch]
-    text = await llm("For EACH ball write one short line of cricket commentary using ONLY its facts. Never add scores, "
-                     "statistics, shot direction or history. Output one line per ball as seq: commentary", json.dumps(facts))
+
+    # Schedule one batch worker for queued balls.
+    if len(pending) > 1:
+        return
+
+    await asyncio.sleep(float(os.getenv("COMMENT_EVERY", "12")))
+
+    batch = pending[:]
+    pending.clear()
+
+    facts = [
+        {
+            k: x[k]
+            for k in (
+                "seq", "striker", "bowler", "runs",
+                "extra", "wicket", "over", "ball"
+            )
+        }
+        for x in batch
+    ]
+
+    result = await llm(
+        "For EACH ball write one short line of cricket commentary "
+        "using ONLY its facts. Never invent scores, statistics, "
+        "shot direction or history. Output one line per ball as "
+        "seq: commentary.",
+        json.dumps(facts)
+    )
+
     seqs = {x["seq"] for x in batch}
-    for seq, line in re.findall(r"^\W*(\d+)\s*[:|]\s*(.+)$", text or "", re.M):
+
+    for seq, line in re.findall(
+        r"^\W*(\d+)\s*[:|]\s*(.+)$",
+        result or "",
+        re.M
+    ):
         if int(seq) in seqs:
             line = line.strip()[:160]
-            db.execute("UPDATE balls SET commentary=? WHERE match_id='demo' AND seq=?", (line, int(seq)))
-            publish("demo", {"type": "commentary", "seq": int(seq), "text": line})
+
+            db.execute(
+                "UPDATE balls SET commentary=? WHERE match_id='demo' AND seq=?",
+                (line, int(seq))
+            )
+
+            publish(
+                "demo",
+                {"type": "commentary", "seq": int(seq), "text": line}
+            )
+
 
 def top(game, col, expr):
     return q(f"SELECT {col} name, SUM({expr}) n FROM balls WHERE match_id='demo' AND game=? GROUP BY {col} ORDER BY n DESC LIMIT 1", game)
