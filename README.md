@@ -43,17 +43,20 @@ https://krikbuzz-live-ap4e.onrender.com
 | Feature | Status |
 |---|---|
 | M1 auth and roles, M2 live feed | Done, automated tests |
-| M3 realtime and replay | Done, 50 clients on the live link (worst spread 996 ms), no replay gaps |
+|M3 realtime and replay | Done, 50 clients on the live link (latest worst spread 207 ms), no replay gaps  |
 | M4 predictions | Done, automated scoring test, checked on live site |
 | M5 chat | Done, checked on live site; LLM moderation not separately verified |
 | M6 AI | Done, commentary and questions checked with a Groq model |
 | M7 UI | Basic mobile page |
 | G2 innings summary | Done, seen on live site |
-| G1 Redis, bonuses | Not done |
+| | G1 Redis | Not done |
+| Bonus: PWA offline scorecard | Done | |
 
 ## Known limits
 - Free Groq tier has a daily request limit; after it, template commentary and keyword answers are used.
-- Free hosting: data is lost on restart.
+- - Data is stored in Neon Postgres when DATABASE_URL is set.
+- The demo match pauses when nobody is watching and resumes on the next visit.
+- AI commentary is batched; if free AI limits run out, template text is shown..
 
 ## AI usage log
 | Tool | Used for |
