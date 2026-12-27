@@ -2,9 +2,9 @@
 
 ```mermaid
 flowchart LR
-  Web[Mobile web page] -->|REST| API[FastAPI]
-  API -->|/ws| Web
-  Sim[Ball simulator] --> DB[(SQLite)]
+  Web[Mobile web page / PWA] -->|REST| API[FastAPI]
+  API -->|WebSocket /ws| Web
+  Sim[Ball simulator] --> DB[(Postgres or SQLite)]
   Sim --> Hub[In-process hub]
   Hub --> API
   API --> DB
@@ -24,17 +24,18 @@ flowchart LR
 
 ## Flows
 - A ball is stored, then broadcast. AI commentary follows as a separate message.
-- A socket subscribes, replays seq > since, then sends queued live balls without duplicates.
+- A socket subscribes, replays balls with seq > since, then sends queued live balls without duplicates.
 - A prediction is accepted only for the next over that has not started.
 
 ## Trade-offs
-- SQLite and one process: simple to run, but cannot scale out and needs a persistent disk.
+- The live deployment uses Neon Postgres (DATABASE_URL). SQLite is used for local runs.
+- One process is simple to run, but cannot scale out.
 - Slow clients are disconnected and recover through replay.
-- The LLM picks a question's intent; SQL supplies the numbers. Commentary wording is not verified.
-- Commentary is batched about every 12 s to fit LLM rate limits, so the AI line arrives after the ball. If moderation is rate limited, only the blocklist applies.
+- For questions, the LLM picks the intent and SQL supplies the numbers. Commentary wording is not verified.
+- Commentary is batched to fit LLM rate limits, so the AI line arrives after the ball. Without an AI line, template text is shown.
+- If moderation is rate limited, only the word blocklist applies.
 - Commentary skips the LLM when nobody is connected.
-- - The live deployment uses Neon Postgres (DATABASE_URL); SQLite is for local runs.
 - The simulator pauses when nobody is watching, to stay within free database limits.
 
 ## At 100,000 fans
-Socket fan-out in one process breaks first. Next: Postgres, one simulator, several socket instances fed by Redis pub/sub, and cached replay.
+Socket fan-out in one process breaks first. Next: several socket instances fed by Redis pub/sub, one simulator, Postgres connection pooling and cached replay.
