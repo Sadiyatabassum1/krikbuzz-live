@@ -32,7 +32,7 @@ async function api(url,body){
 function item(list,text,cls){const li=document.createElement('li');li.textContent=text;if(cls)li.className=cls;list.append(li);return li}
 function show(s){try{localStorage.setItem('score',JSON.stringify(s))}catch{}$('team').textContent=s.team;$('runs').textContent=s.runs+'/'+s.wickets;
   $('meta').textContent=`Overs ${s.overs}, run rate ${s.run_rate}`+(s.target?`, target ${s.target}`:'')}
-function line(b,text){return `${b.over}.${b.ball}  ${b.wicket?'WICKET ':''}${text}`}
+function line(b,text){return `${b.over-1}.${b.ball}  ${b.wicket?'WICKET ':''}${text}`}
 function connect(){
   const ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws?matchId=demo&since=${last}`);
   ws.onopen=()=>{$('net').textContent='Live';delay=500};
